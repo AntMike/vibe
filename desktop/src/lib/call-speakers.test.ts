@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { carrySpeakerNames, parseCallSpeakers, speakersFromCall, typedSpeakerNames } from './call-speakers'
+import { carrySpeakerNames, parseCallSpeakers, speakersFromCall, trimTurns, typedSpeakerNames } from './call-speakers'
 
 const segment = (start: number, stop: number, speaker?: number) => ({ start: start * 100, stop: stop * 100, text: 'x', speaker })
 
@@ -97,5 +97,23 @@ describe('typedSpeakerNames', () => {
 
 	it('keeps a name the user typed over the call one', () => {
 		expect(typedSpeakerNames(before, { 0: 'Anton B.' }, turns)).toEqual({ 0: 'Anton B.' })
+	})
+})
+
+describe('trimTurns', () => {
+	it('drops turns outside the kept range, clips the edges and times them from its start', () => {
+		const turns = [
+			{ start: 0, end: 5, name: 'before' },
+			{ start: 8, end: 15, name: 'edge' },
+			{ start: 20, end: 30, name: 'inside' },
+			{ start: 55, end: 70, name: 'tail' },
+			{ start: 70, end: 80, name: 'after' },
+		]
+		expect(trimTurns(turns, { start: 10, end: 60 })).toEqual([
+			{ start: 0, end: 5, name: 'edge' },
+			{ start: 10, end: 20, name: 'inside' },
+			{ start: 45, end: 50, name: 'tail' },
+		])
+		expect(trimTurns(undefined, { start: 10, end: 60 })).toBeUndefined()
 	})
 })

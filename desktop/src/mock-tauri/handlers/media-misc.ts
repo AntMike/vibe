@@ -67,6 +67,10 @@ export const mediaMiscHandlers: CommandHandlerMap = {
 
 	get_audio_devices: () => MOCK_AUDIO_DEVICES,
 
+	// A made-up waveform; the trim itself is a no-op in the browser.
+	wav_peaks: (args) => Array.from({ length: Number((args as { bins?: number })?.bins ?? 400) }, (_, i) => 0.2 + 0.6 * Math.abs(Math.sin(i / 7))),
+	trim_recording: (args) => console.info('[mock] trim_recording', args),
+
 	start_record: (args) => {
 		console.info('[mock] start_record', args)
 		const path = `${APP_LOCAL_DATA}/recording.wav`

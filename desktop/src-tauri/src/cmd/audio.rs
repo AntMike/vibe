@@ -215,6 +215,43 @@ fn remove_recording_intermediates(paths: impl IntoIterator<Item = PathBuf>, keep
 }
 
 #[tauri::command]
+/// Loudest sample in each of `bins` equal slices of a WAV, 0..1, to draw its waveform.
+pub async fn wav_peaks(path: PathBuf, bins: usize) -> Result<Vec<f32>> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<Vec<f32>> {
+        let mut reader = hound::WavReader::open(&path)?;
+        let spec = reader.spec();
+        let bins = bins.max(1);
+        let per_bin = (reader.len() as usize).div_ceil(bins).max(1);
+        let mut peaks = vec![0f32; bins];
+        match spec.sample_format {
+            hound::SampleFormat::Float => {
+                for (i, sample) in reader.samples::<f32>().enumerate() {
+                    peaks[i / per_bin] = peaks[i / per_bin].max(sample?.abs());
+                }
+            }
+            hound::SampleFormat::Int => {
+                let scale = 1.0 / (1i64 << (spec.bits_per_sample - 1)) as f32;
+                for (i, sample) in reader.samples::<i32>().enumerate() {
+                    peaks[i / per_bin] = peaks[i / per_bin].max((sample? as f32 * scale).abs());
+                }
+            }
+        }
+        Ok(peaks.into_iter().map(|peak| peak.min(1.0)).collect())
+    })
+    .await?
+}
+
+#[tauri::command]
+/// Cut a finished recording and its tracks down to `start..end` seconds, before it becomes a project.
+/// Put the mix last: if a track fails, the mix and its speaker timings are still untouched.
+pub async fn trim_recording(paths: Vec<PathBuf>, start: f64, end: f64) -> Result<()> {
+    if !(start >= 0.0 && end > start) {
+        bail!("invalid trim range {start}..{end}");
+    }
+    tauri::async_runtime::spawn_blocking(move || paths.iter().try_for_each(|path| crate::ffmpeg::trim(path, start, end))).await?
+}
+
+#[tauri::command]
 /// Record audio from the given devices, store to wav, merge with ffmpeg, and return path
 pub async fn start_record(app_handle: AppHandle, devices: Vec<AudioDevice>, recording_name: Option<String>) -> Result<()> {
     if devices.is_empty() {

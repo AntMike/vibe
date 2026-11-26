@@ -151,3 +151,10 @@ export function carrySpeakerNames(before: Segment[], names: SpeakerNames, after:
 	}
 	return carried
 }
+
+/** Speaker turns as they fall in the kept `start..end` seconds of a trimmed recording, timed from its start. */
+export function trimTurns(turns: CallSpeakerTurn[] | undefined, range: { start: number; end: number }): CallSpeakerTurn[] | undefined {
+	return turns
+		?.filter((turn) => turn.end > range.start && turn.start < range.end)
+		.map((turn) => ({ ...turn, start: Math.max(turn.start, range.start) - range.start, end: Math.min(turn.end, range.end) - range.start }))
+}

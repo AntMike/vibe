@@ -13,7 +13,7 @@ import { CONFIG_KEYS } from '~/lib/config-keys'
 import { readConfig } from '~/lib/config-store'
 import { pathToNamedPath } from '~/lib/fs'
 import { cleanupPartialDownloads, listInstalledModels, type InstalledModel } from '~/lib/model'
-import type { CallSpeakerTurn } from '~/lib/call-speakers'
+import { trimTurns, type CallSpeakerTurn } from '~/lib/call-speakers'
 import { autoProjectName } from '~/lib/project-name'
 import { notifyTranscriptsChanged, saveTranscript, TRANSCRIPT_VERSION, type TranscriptRecord } from '~/lib/transcripts-store'
 import type { NamedPath, ProjectSource } from '~/lib/types'
@@ -28,6 +28,7 @@ import { useDropTarget } from './hooks/use-drop-target'
 import { useSummaries, type Summaries } from './hooks/use-summaries'
 import { useSlackHuddle, type SlackHuddle } from './hooks/use-slack-huddle'
 import { useTranscribeQueue, type TranscribeQueue } from './hooks/use-transcribe-queue'
+import { TrimRecordingDialog, type TrimRange } from './components/trim-recording-dialog'
 
 export type SessionMode = 'idle' | 'working' | 'done'
 export type IdlePanel = 'none' | 'record' | 'link'
@@ -98,6 +99,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 	const [collectingFolder, setCollectingFolder] = useState(false)
 	const [recordElapsed, setRecordElapsed] = useState(0)
 	const [recorderOpen, setRecorderOpen] = useState(false)
+	// A stopped recording waits here until the user trims it or keeps it whole.
+	const [trimAsk, setTrimAsk] = useState<{ path: string; resolve: (range: TrimRange | null) => void } | null>(null)
 
 	const enqueueRef = useRef(queue.enqueue)
 	useEffect(() => {
@@ -215,6 +218,28 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 			setPanel('none')
 			if (payload.warning) toast.warning(m.recordingRecoveredWarning(), { description: payload.warning, position: 'bottom-center' })
 
+			// A recording from the prompt or the shortcut can end with the window hidden; the trim waits on it.
+			const currentWindow = webviewWindow.getCurrentWebviewWindow()
+			void currentWindow
+				.show()
+				.then(() => currentWindow.unminimize())
+				.then(() => currentWindow.setFocus())
+				.catch((error) => console.warn('failed to show the window for the trim:', error))
+			const range = await new Promise<TrimRange | null>((resolve) => setTrimAsk({ path: payload.path, resolve }))
+			setTrimAsk(null)
+			let speakers = payload.speakers
+			if (range) {
+				try {
+					// The mix goes last, so a failed track leaves it and its speaker timings as they were.
+					const paths = [payload.tracks?.mic, payload.tracks?.call, payload.path].filter((path): path is string => Boolean(path))
+					await invoke('trim_recording', { paths, start: range.start, end: range.end })
+					speakers = trimTurns(speakers, range)
+				} catch (error) {
+					console.error('failed to trim the recording:', error)
+					toast.error(m.trimFailed(), { description: String(error), position: 'bottom-center' })
+				}
+			}
+
 			const { preference: current, hydrate, transcribeJob, trackSlackHuddle } = recordingCompletionRef.current
 			const name = autoProjectName(payload.name, 'record')
 			const slackCall =
@@ -229,7 +254,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 				language: current.modelOptions.lang,
 				modelPath: current.modelPath,
 				createdAt,
-				callSpeakers: payload.speakers,
+				callSpeakers: speakers,
 				slackCall,
 			})
 			if (!saved) {
@@ -257,7 +282,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 				language: current.modelOptions.lang,
 				modelPath: current.modelPath,
 				segments: [],
-				callSpeakers: payload.speakers?.length ? payload.speakers : undefined,
+				callSpeakers: speakers?.length ? speakers : undefined,
 				slackCall,
 			}
 			const jobId = hydrate(record, saved.recordPath, saved.mediaPath, 'record')
@@ -420,5 +445,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 		[mode, queue, summaries, slackHuddle, preference, dragging, panel, recording, recordElapsed, recorderInFront, showRecorder, showTranscription, link, collectingFolder, browse, startNew],
 	)
 
-	return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>
+	return (
+		<SessionContext.Provider value={value}>
+			{children}
+			{trimAsk && <TrimRecordingDialog key={trimAsk.path} path={trimAsk.path} onDone={trimAsk.resolve} />}
+		</SessionContext.Provider>
+	)
 }

@@ -176,3 +176,28 @@ pub fn to_flac(src: PathBuf, dst: PathBuf) -> Result<()> {
     }
     Ok(())
 }
+
+/// Keep only `start..end` seconds of `path`, in place and in its own format. The original stays
+/// untouched unless ffmpeg wrote the cut copy.
+pub fn trim(path: &std::path::Path, start: f64, end: f64) -> Result<()> {
+    let ffmpeg_path = find_ffmpeg_path().context("ffmpeg not found")?;
+    let ext = path.extension().and_then(|ext| ext.to_str()).unwrap_or("wav");
+    let cut = path.with_extension(format!("trim.{ext}"));
+
+    let mut cmd = Command::new(ffmpeg_path);
+    cmd.args(["-ss", &format!("{start:.3}"), "-t", &format!("{:.3}", end - start), "-i"])
+        .arg(path)
+        .arg(&cut)
+        .args(["-hide_banner", "-y", "-loglevel", "error"])
+        .stdin(Stdio::null());
+
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+
+    if !cmd.status()?.success() || !cut.is_file() {
+        std::fs::remove_file(&cut).ok();
+        bail!("unable to trim {}", path.display());
+    }
+    std::fs::rename(&cut, path)?;
+    Ok(())
+}
