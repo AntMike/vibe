@@ -1,0 +1,7 @@
+{
+  "enabledPlugins": {
+    "expo-app-design@expo-plugins": false,
+    "expo-deployment@expo-plugins": false,
+    "figma@claude-plugins-official": false
+  }
+}
