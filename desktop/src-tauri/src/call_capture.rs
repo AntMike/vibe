@@ -109,13 +109,23 @@ pub fn find_call_app() -> Option<(Option<CallApp>, u32)> {
             .find(|p| CallApp::from_exe(p.name()).is_some())
             .and_then(|p| root_of(&system, p.pid()))
     };
-    let pid = on_mic
-        .iter()
-        .copied()
-        .find(|pid| app_of(*pid).is_some())
-        .or(on_mic.first().copied())
-        .or_else(running_call_app)?;
+    let pid = pick(&on_mic, |pid| app_of(pid).is_some(), running_call_app)?;
     Some((app_of(pid), pid))
+}
+
+/// A known call app on the mic wins. One other app on the mic is the call (a browser).
+/// Several others (OBS + Chrome) can't be told apart: guessing OBS recorded only silence,
+/// so `None` → the whole output device.
+fn pick(on_mic: &[u32], is_call_app: impl Fn(u32) -> bool, running_call_app: impl FnOnce() -> Option<u32>) -> Option<u32> {
+    let mut others: Vec<u32> = on_mic.to_vec();
+    others.sort_unstable();
+    others.dedup();
+    match (on_mic.iter().copied().find(|pid| is_call_app(*pid)), others.as_slice()) {
+        (Some(pid), _) => Some(pid),
+        (None, [pid]) => Some(*pid),
+        (None, []) => running_call_app(),
+        (None, _) => None,
+    }
 }
 
 pub fn wav_spec() -> hound::WavSpec {
@@ -617,7 +627,17 @@ mod slack {
 #[cfg(test)]
 mod tests {
     use super::slack::{mute_from_label, name_from_tile, retry};
-    use super::{owns, SpeakerTurn, Timeline};
+    use super::{owns, pick, SpeakerTurn, Timeline};
+
+    #[test]
+    fn call_app_pick() {
+        let teams = |pid| pid == 1;
+        assert_eq!(pick(&[2, 1], teams, || None), Some(1));
+        assert_eq!(pick(&[2], teams, || None), Some(2));
+        assert_eq!(pick(&[2, 2], teams, || None), Some(2));
+        assert_eq!(pick(&[2, 3], teams, || Some(1)), None, "OBS + Chrome: ambiguous → whole device");
+        assert_eq!(pick(&[], teams, || Some(1)), Some(1));
+    }
 
     #[test]
     fn mic_owner_matching() {
