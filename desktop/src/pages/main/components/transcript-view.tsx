@@ -1,5 +1,6 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import { defaultRangeExtractor, useVirtualizer, type Range as VirtualRange } from '@tanstack/react-virtual'
+import * as dialog from '@tauri-apps/plugin-dialog'
 import { ArrowDownToLine, AudioLines, Play } from 'lucide-react'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { m } from '~/paraglide/messages.js'
@@ -15,6 +16,7 @@ import { textSizeClass, type TranscriptTab, type TranscriptViewOptions } from '.
 import { PLAYER_SEEK_EVENT, PLAYER_TOGGLE_EVENT, PLAYER_TIME_EVENT, type PlayerTimeDetail } from './player-bar'
 import { ProjectNameEditor } from './project-name-editor'
 import QuietRow from './quiet-row'
+import { SegmentCutMenu, type CutSide } from './segment-cut-menu'
 import { SpeakerLabel } from './speaker-label'
 import SummaryView from './summary-view'
 
@@ -237,6 +239,9 @@ interface SegmentBlockProps {
 	languages: string[]
 	speakerLanguages: Record<number, string | undefined>
 	onSpeakerLanguage?: (speaker: number, language: string) => void
+	/** Line count of the whole transcript, so the cut menu knows when there is nothing below. */
+	total: number
+	onCut: (index: number, side: CutSide) => void
 }
 
 const SegmentBlock = memo(function SegmentBlock({
@@ -259,6 +264,8 @@ const SegmentBlock = memo(function SegmentBlock({
 	languages,
 	speakerLanguages,
 	onSpeakerLanguage,
+	total,
+	onCut,
 }: SegmentBlockProps) {
 	const textRef = useRef<HTMLSpanElement>(null)
 
@@ -373,6 +380,7 @@ const SegmentBlock = memo(function SegmentBlock({
 					</span>
 				)}
 			</div>
+			{editable && !isEditing && <SegmentCutMenu index={index} total={total} onCut={onCut} />}
 		</motion.div>
 	)
 })
@@ -624,6 +632,18 @@ export default function TranscriptView({
 		[job.id, moveEdit, queue, visible],
 	)
 
+	// Everything before or after a line, for what a capture caught outside the call. The audio is kept.
+	const cutLines = useCallback(
+		async (index: number, side: CutSide) => {
+			const [from, count] = side === 'above' ? [0, index] : [index + 1, job.segments.length - index - 1]
+			if (count < 1) return
+			if (!(await dialog.ask(m.deleteLinesBody({ count }), { title: m.cutLines(), kind: 'warning' }))) return
+			setEditing(null)
+			queue.removeSegment(job.id, from, count)
+		},
+		[job.id, job.segments.length, queue],
+	)
+
 	const renameSpeaker = useCallback((speaker: number, name: string) => queue.setSpeakerName(job.id, speaker, name), [job.id, queue])
 	const assignSpeaker = useCallback((index: number, speaker: number) => queue.setSegmentSpeaker(job.id, index, speaker), [job.id, queue])
 	const speakers = useMemo(
@@ -719,6 +739,8 @@ export default function TranscriptView({
 										speakerLanguages={speakerLanguages}
 										// Only with the audio at hand, and not while a run holds the server.
 										onSpeakerLanguage={job.path && !queue.running ? changeSpeakerLanguage : undefined}
+										total={job.segments.length}
+										onCut={cutLines}
 									/>
 								</div>
 							)

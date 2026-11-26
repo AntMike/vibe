@@ -141,8 +141,8 @@ export interface TranscribeQueue {
 	hydrate: (record: TranscriptRecord, savedPath: string, audioPath?: string | null, source?: ProjectSource) => string | null
 	/** Inline edit of one segment's text. Persists to the job's saved file when it has one. */
 	updateSegmentText: (jobId: string, segmentIndex: number, text: string) => void
-	/** Drop one segment, the way clearing a line in the editor does. Persists like the text edits. */
-	removeSegment: (jobId: string, segmentIndex: number) => void
+	/** Drop `count` segments from `segmentIndex` on (one by default, as clearing a line does). Persists like the text edits. */
+	removeSegment: (jobId: string, segmentIndex: number, count?: number) => void
 	/** Respell misheard words and phrases in every line, as the summary's fixes say. Persists like the edits. */
 	fixSegments: (jobId: string, fixes: Replacement[]) => void
 	/**
@@ -859,10 +859,10 @@ export function useTranscribeQueue(): TranscribeQueue {
 	)
 
 	const removeSegment = useCallback(
-		(jobId: string, segmentIndex: number) => {
+		(jobId: string, segmentIndex: number, count = 1) => {
 			const job = jobsRef.current.find((candidate) => candidate.id === jobId)
-			if (!job?.segments[segmentIndex]) return
-			const segments = job.segments.filter((_, index) => index !== segmentIndex)
+			if (!job?.segments[segmentIndex] || count < 1) return
+			const segments = job.segments.filter((_, index) => index < segmentIndex || index >= segmentIndex + count)
 			commit(jobsRef.current.map((candidate) => (candidate.id === jobId ? { ...candidate, segments } : candidate)))
 			if (job.savedPath) void updateTranscriptSegments(job.savedPath, segments)
 		},
