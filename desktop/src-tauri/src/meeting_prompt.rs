@@ -131,7 +131,7 @@ impl Drop for Worker {
 #[derive(Default)]
 struct RuntimeInner {
     logic: PromptLogic,
-    /// Vibe started the current recording for a meeting, so the meeting ending stops it.
+    /// The current recording started during a meeting, so the meeting ending stops it.
     auto_recording: bool,
     /// Counts popups shown, so a timer only hides the one it was started for.
     shown: u64,
@@ -380,12 +380,7 @@ fn apply_detection(app: &tauri::AppHandle, state: MeetingState) {
     match next {
         Some(state) if auto_records(app, &state) => {
             tracing::debug!(source = ?state.source, "meeting detected, recording automatically");
-            if let Ok(mut inner) = runtime.inner.lock() {
-                inner.auto_recording = true;
-            }
             // Same path as pressing Start on the prompt; the main window owns the recording.
-            // ponytail: a failed start leaves auto_recording set, so a recording begun by hand later
-            // in the same meeting stops with it; listen for meeting-prompt-recording-result if that bites.
             app.emit_to(
                 "main",
                 "meeting-prompt-start-recording",
@@ -536,7 +531,14 @@ pub fn recording_started(app: &tauri::AppHandle) {
     let hide = runtime
         .inner
         .lock()
-        .map(|mut inner| inner.logic.recording_started())
+        .map(|mut inner| {
+            // Started during a call, however it was started (auto-record, the alert's Record
+            // button, or by hand): the call ending stops it. Windows only, see `auto_records`.
+            if cfg!(windows) && inner.logic.detected.is_some() {
+                inner.auto_recording = true;
+            }
+            inner.logic.recording_started()
+        })
         .unwrap_or(false);
     if hide {
         hide_window(app);
