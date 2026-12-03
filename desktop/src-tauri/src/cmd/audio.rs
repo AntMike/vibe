@@ -284,7 +284,7 @@ pub async fn start_record(app_handle: AppHandle, devices: Vec<AudioDevice>, reco
         .map(|elapsed| elapsed.as_secs())
         .unwrap_or_default();
     #[cfg(windows)]
-    let call_app_name = call_app.and_then(|(app, _)| app).map(|app| format!("{app:?}").to_lowercase());
+    let call_app_name = call_app.and_then(|(app, _, _)| app).map(|app| format!("{app:?}").to_lowercase());
     #[cfg(not(windows))]
     let call_app_name: Option<String> = None;
 
@@ -295,7 +295,7 @@ pub async fn start_record(app_handle: AppHandle, devices: Vec<AudioDevice>, reco
         let is_input = device.is_input;
 
         #[cfg(windows)]
-        if let (false, Some((app, pid))) = (is_input, call_app) {
+        if let (false, Some((app, pid, _))) = (is_input, call_app) {
             use tauri::Manager;
             let token_file = app_handle.path().app_local_data_dir()?.join("teams_api_token.txt");
             // Only Teams and Slack expose a mute state; for anything else the mic just records.
@@ -305,7 +305,9 @@ pub async fn start_record(app_handle: AppHandle, devices: Vec<AudioDevice>, reco
         // New Teams plays calls from its SlimCore module, which process loopback hears as silence:
         // the whole call came out mic-only. Record the output device for it instead.
         #[cfg(windows)]
-        if let (false, Some((app, pid))) = (is_input, call_app.filter(|(app, _)| *app != Some(crate::call_capture::CallApp::Teams))) {
+        let only_app = call_app.filter(|(app, _, alone)| *alone && *app != Some(crate::call_capture::CallApp::Teams));
+        #[cfg(windows)]
+        if let (false, Some((app, pid, _))) = (is_input, only_app) {
             tracing::info!("Recording only pid {pid} ({app:?}) instead of {}", device.name);
             let path = get_vibe_temp_folder().join(format!("{}.wav", random_string(10)));
             wav_paths.push((path.clone(), 0));

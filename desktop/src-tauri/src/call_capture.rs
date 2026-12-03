@@ -78,10 +78,9 @@ fn owns(exe: &str, owner: &str) -> bool {
     }
 }
 
-/// Pick the app to record: whoever holds the mic right now (Teams, Slack, a browser…; never
-/// Vibe itself), Teams/Slack first so their mute state is followed. Nothing on the mic yet →
-/// a running Teams/Slack. `None` → record all system audio as before.
-pub fn find_call_app() -> Option<(Option<CallApp>, u32)> {
+/// The app whose mute to follow, and whether to record only its sound (else the whole output
+/// device). Never Vibe itself. `None` → whole device, mic always on.
+pub fn find_call_app() -> Option<(Option<CallApp>, u32, bool)> {
     let mut system = System::new();
     system.refresh_processes_specifics(
         ProcessesToUpdate::All,
@@ -109,22 +108,24 @@ pub fn find_call_app() -> Option<(Option<CallApp>, u32)> {
             .find(|p| CallApp::from_exe(p.name()).is_some())
             .and_then(|p| root_of(&system, p.pid()))
     };
-    let pid = pick(&on_mic, |pid| app_of(pid).is_some(), running_call_app)?;
-    Some((app_of(pid), pid))
+    // ponytail: an unlisted browser just gets the whole device.
+    let browsers = ["chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe"];
+    let browser = |pid| system.process(Pid::from_u32(pid)).is_some_and(|p| browsers.iter().any(|b| p.name() == *b));
+    let rank = |pid| if app_of(pid).is_some() { 2 } else { u8::from(browser(pid)) };
+    let (pid, alone) = pick(&on_mic, rank, running_call_app)?;
+    Some((app_of(pid), pid, alone))
 }
 
-/// A known call app on the mic wins. One other app on the mic is the call (a browser).
-/// Several others (OBS + Chrome) can't be told apart: guessing OBS recorded only silence,
-/// so `None` → the whole output device.
-fn pick(on_mic: &[u32], is_call_app: impl Fn(u32) -> bool, running_call_app: impl FnOnce() -> Option<u32>) -> Option<u32> {
+/// `rank`: 2 call app, 1 browser, 0 other. Only a call app or a lone browser on the mic is the call: record
+/// just it. Else (OBS alone gave silence, OBS + Chrome, nothing yet) → whole device, a running app for mute.
+fn pick(on_mic: &[u32], rank: impl Fn(u32) -> u8, running_call_app: impl FnOnce() -> Option<u32>) -> Option<(u32, bool)> {
     let mut others: Vec<u32> = on_mic.to_vec();
     others.sort_unstable();
     others.dedup();
-    match (on_mic.iter().copied().find(|pid| is_call_app(*pid)), others.as_slice()) {
-        (Some(pid), _) => Some(pid),
-        (None, [pid]) => Some(*pid),
-        (None, []) => running_call_app(),
-        (None, _) => None,
+    match (on_mic.iter().copied().find(|pid| rank(*pid) == 2), others.as_slice()) {
+        (Some(pid), _) => Some((pid, true)),
+        (None, [pid]) if rank(*pid) == 1 => Some((*pid, true)),
+        _ => running_call_app().map(|pid| (pid, false)),
     }
 }
 
@@ -631,12 +632,13 @@ mod tests {
 
     #[test]
     fn call_app_pick() {
-        let teams = |pid| pid == 1;
-        assert_eq!(pick(&[2, 1], teams, || None), Some(1));
-        assert_eq!(pick(&[2], teams, || None), Some(2));
-        assert_eq!(pick(&[2, 2], teams, || None), Some(2));
-        assert_eq!(pick(&[2, 3], teams, || Some(1)), None, "OBS + Chrome: ambiguous → whole device");
-        assert_eq!(pick(&[], teams, || Some(1)), Some(1));
+        let rank = |pid| [0, 2, 1, 0][pid as usize]; // 1 Teams, 2 Chrome, 3 OBS
+        assert_eq!(pick(&[3, 1], rank, || None), Some((1, true)));
+        assert_eq!(pick(&[2, 2], rank, || None), Some((2, true)));
+        assert_eq!(pick(&[2, 3], rank, || Some(1)), Some((1, false)), "OBS + Chrome: ambiguous → whole device");
+        assert_eq!(pick(&[3], rank, || Some(1)), Some((1, false)), "OBS alone before the Teams call → whole device");
+        assert_eq!(pick(&[3], rank, || None), None);
+        assert_eq!(pick(&[], rank, || Some(1)), Some((1, false)));
     }
 
     #[test]
