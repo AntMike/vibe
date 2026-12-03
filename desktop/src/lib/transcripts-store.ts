@@ -412,60 +412,48 @@ export async function resolveProjectAudio(jsonPath: string, record: TranscriptRe
 	}
 }
 
-/**
- * Rewrite the segments of an already stored transcript, keeping every other field untouched.
- * Used by inline editing, which changes text only.
- * @returns whether the file now holds the new segments (never throws).
- */
-export async function updateTranscriptSegments(path: string, segments: Segment[]): Promise<boolean> {
-	try {
-		const record = await readTranscript(path)
-		if (!record) return false
-		await writeRecordAtomic(path, { ...record, segments })
-		return true
-	} catch (error) {
-		console.warn('failed to update transcript segments:', path, error)
-		return false
-	}
+// ponytail: one queue for every read-modify-write of a record, so a summary and a word fix landing
+// together can't both read the old file and drop each other's change. Per-path queues if it ever gets slow.
+let recordQueue: Promise<unknown> = Promise.resolve()
+function queued<T>(operation: () => Promise<T>): Promise<T> {
+	const next = recordQueue.catch(() => undefined).then(operation)
+	recordQueue = next
+	return next
 }
 
-/** Store the speaker names alongside an already saved transcript. @returns whether it was written. */
-export async function updateTranscriptSpeakerNames(path: string, speakerNames: SpeakerNames): Promise<boolean> {
-	try {
-		const record = await readTranscript(path)
-		if (!record) return false
-		await writeRecordAtomic(path, { ...record, speakerNames })
-		return true
-	} catch (error) {
-		console.warn('failed to update transcript speaker names:', path, error)
-		return false
-	}
+/** Rewrite some fields of an already stored transcript, keeping the rest. @returns whether it was written (never throws). */
+function updateRecord(path: string, field: string, change: Partial<TranscriptRecord>): Promise<boolean> {
+	return queued(async () => {
+		try {
+			const record = await readTranscript(path)
+			if (!record) return false
+			await writeRecordAtomic(path, { ...record, ...change })
+			return true
+		} catch (error) {
+			console.warn(`failed to update transcript ${field}:`, path, error)
+			return false
+		}
+	})
+}
+
+/** Rewrite the segments of an already stored transcript. Used by inline editing, which changes text only. */
+export function updateTranscriptSegments(path: string, segments: Segment[]): Promise<boolean> {
+	return updateRecord(path, 'segments', { segments })
+}
+
+/** Store the speaker names alongside an already saved transcript. */
+export function updateTranscriptSpeakerNames(path: string, speakerNames: SpeakerNames): Promise<boolean> {
+	return updateRecord(path, 'speaker names', { speakerNames })
 }
 
 /** Store the question-and-answer thread alongside an already saved transcript. */
-export async function updateTranscriptThread(path: string, thread: AiThreadEntry[]): Promise<boolean> {
-	try {
-		const record = await readTranscript(path)
-		if (!record) return false
-		await writeRecordAtomic(path, { ...record, thread: thread.length > 0 ? thread : undefined })
-		return true
-	} catch (error) {
-		console.warn('failed to update transcript thread:', path, error)
-		return false
-	}
+export function updateTranscriptThread(path: string, thread: AiThreadEntry[]): Promise<boolean> {
+	return updateRecord(path, 'thread', { thread: thread.length > 0 ? thread : undefined })
 }
 
-/** Store the AI summary alongside an already saved transcript. @returns whether it was written. */
-export async function updateTranscriptSummary(path: string, summary: string): Promise<boolean> {
-	try {
-		const record = await readTranscript(path)
-		if (!record) return false
-		await writeRecordAtomic(path, { ...record, summary })
-		return true
-	} catch (error) {
-		console.warn('failed to update transcript summary:', path, error)
-		return false
-	}
+/** Store the AI summary alongside an already saved transcript. */
+export function updateTranscriptSummary(path: string, summary: string): Promise<boolean> {
+	return updateRecord(path, 'summary', { summary })
 }
 
 /**
@@ -521,7 +509,11 @@ function keptStampOf(stem: string) {
  * file) to one carrying the new name while keeping the original timestamp stamp.
  * @returns the new entry, or null on failure (never throws).
  */
-export async function renameTranscript(path: string, newName: string): Promise<TranscriptEntry | null> {
+export function renameTranscript(path: string, newName: string): Promise<TranscriptEntry | null> {
+	return queued(() => renameNow(path, newName))
+}
+
+async function renameNow(path: string, newName: string): Promise<TranscriptEntry | null> {
 	try {
 		const record = await readTranscript(path)
 		if (!record) return null

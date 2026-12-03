@@ -73,7 +73,7 @@ vi.mock('@tauri-apps/plugin-fs', () => ({
 	readDir: async () => [],
 }))
 
-import { readTranscript, renameTranscript, resolveProjectAudio, saveTranscript } from './transcripts-store'
+import { readTranscript, renameTranscript, resolveProjectAudio, saveTranscript, updateTranscriptSegments, updateTranscriptSummary } from './transcripts-store'
 
 const createdAt = new Date(2026, 7, 26, 10, 20, 30)
 const segments = [{ start: 0, stop: 100, text: 'Hello' }]
@@ -247,5 +247,24 @@ describe('project media ownership', () => {
 		expect(await renameTranscript(saved!.recordPath, 'Broken')).toBeNull()
 		expect(await readTranscript(saved!.recordPath)).not.toBeNull()
 		expect(disk.directories.has('/media/projects/Broken-20260826-102030')).toBe(false)
+	})
+
+	it('keeps both a summary and a word fix that land at the same time', async () => {
+		disk.files.set('/temp/capture.wav', new Uint8Array([1]))
+		const saved = await saveTranscript({
+			name: 'Call',
+			sourcePath: '/temp/capture.wav',
+			projectsPath: '/media/projects',
+			moveSourceMedia: true,
+			createdAt,
+			segments,
+		})
+		const fixed = [{ ...segments[0], text: 'Hi' }]
+
+		await Promise.all([updateTranscriptSummary(saved!.recordPath, 'Summary'), updateTranscriptSegments(saved!.recordPath, fixed)])
+		const record = await readTranscript(saved!.recordPath)
+
+		expect(record?.summary).toBe('Summary')
+		expect(record?.segments).toEqual(fixed)
 	})
 })
