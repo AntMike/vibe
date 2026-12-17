@@ -32,6 +32,8 @@ pub fn setup(app: &App) -> Result<(), Box<dyn std::error::Error>> {
     app.manage(Mutex::new(ServerState { process: None }));
     app.manage(crate::dictation_indicator::DictationIndicatorRuntime::default());
 
+    // Must run before the store first reads the file; logged once logging is up.
+    let config_guard = crate::config::guard_store_file(&app_config_dir.join(STORE_FILENAME));
     let store = app.store(STORE_FILENAME)?;
 
     // Setup logging to terminal
@@ -40,6 +42,14 @@ pub fn setup(app: &App) -> Result<(), Box<dyn std::error::Error>> {
         *app_handle = Some(app.handle().clone());
     }
     crate::logging::setup_logging(app.handle(), store).unwrap();
+    match config_guard {
+        Ok(Some(moved)) => tracing::warn!(
+            "{STORE_FILENAME} was unreadable: moved it to {} and restored the .bak copy if there was one",
+            moved.display()
+        ),
+        Ok(None) => {}
+        Err(error) => tracing::error!("could not check {STORE_FILENAME}: {:?}", error),
+    }
     crate::cleaner::clean_old_logs(app.handle()).log_error();
     crate::cleaner::clean_old_files().log_error();
     crate::cleaner::clean_updater_files().log_error();
